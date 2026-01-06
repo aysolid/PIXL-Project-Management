@@ -146,6 +146,29 @@
       border: 2px solid rgba(255,255,255,0.3);
     }
 
+    .btn-logout {
+      background: rgba(255,255,255,0.1);
+      color: white;
+      border: 1px solid rgba(255,255,255,0.3);
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      margin-left: 8px;
+    }
+
+    .btn-logout:hover {
+      background: rgba(255,255,255,0.2);
+      border-color: rgba(255,255,255,0.5);
+      transform: translateY(-1px);
+    }
+
+    .btn-logout:active {
+      transform: translateY(0);
+    }
+
     /* Main Content */
     .main-content {
       flex: 1;
@@ -939,6 +962,9 @@
               <div class="user-role" id="userRole">Role</div>
             </div>
             <div class="user-avatar" id="userAvatar">U</div>
+            <button class="btn-logout" onclick="app.logout()" title="Logout">
+              🚪 Logout
+            </button>
           </div>
         </div>
       </div>
@@ -973,9 +999,10 @@
   </div>
 
   <script>
-    // Main App Object - Enhanced Version
+    // Main App Object - Enhanced Version with Token Auth
     const app = {
       user: <?= JSON.stringify(user) ?>,
+      token: '<?= token ?>',
       config: {},
       currentPage: '',
       permissions: {},
@@ -1087,13 +1114,26 @@
         });
       },
 
-      // API call wrapper
+      // API call wrapper with token authentication
       apiCall: function(action, params, onSuccess, onError) {
         this.showLoading();
+
+        // Include token in all API calls
+        params.token = this.token;
 
         google.script.run
           .withSuccessHandler((result) => {
             this.hideLoading();
+
+            // Check for authentication errors
+            if (result && result.error && result.error.includes('Unauthorized')) {
+              this.showToast('Session expired. Please log in again.', 'error');
+              setTimeout(() => {
+                this.logout();
+              }, 2000);
+              return;
+            }
+
             if (onSuccess) onSuccess(result);
           })
           .withFailureHandler((error) => {
@@ -1103,6 +1143,24 @@
             if (onError) onError(error);
           })
           .apiRoute(action, params);
+      },
+
+      // Logout function
+      logout: function() {
+        this.showLoading();
+
+        google.script.run
+          .withSuccessHandler(() => {
+            // Redirect to login page (without token)
+            const baseUrl = window.location.href.split('?')[0];
+            window.location.href = baseUrl;
+          })
+          .withFailureHandler(() => {
+            // Even if logout fails, redirect to login
+            const baseUrl = window.location.href.split('?')[0];
+            window.location.href = baseUrl;
+          })
+          .apiRoute('logout', { token: this.token });
       },
 
       // Enhanced Dashboard
@@ -1632,9 +1690,19 @@
         const html = `
           <form id="addUserForm">
             <div class="form-group">
+              <label class="form-label form-label-required">Username</label>
+              <input type="text" name="Username" class="form-control" required placeholder="jdoe" minlength="3">
+              <div class="form-help">Username for logging in (minimum 3 characters)</div>
+            </div>
+            <div class="form-group">
+              <label class="form-label form-label-required">Password</label>
+              <input type="password" name="Password" class="form-control" required placeholder="••••••••" minlength="6">
+              <div class="form-help">Minimum 6 characters</div>
+            </div>
+            <div class="form-group">
               <label class="form-label form-label-required">Email Address</label>
               <input type="email" name="Email" class="form-control" required placeholder="user@domain.com">
-              <div class="form-help">User's Google account email</div>
+              <div class="form-help">User's contact email</div>
             </div>
             <div class="form-group">
               <label class="form-label form-label-required">Full Name</label>

@@ -1,70 +1,237 @@
 /**
  * Auth.gs
- * Authorization and permission checking for PIXL Lab Project Management System
+ * Custom username/password authorization and permission checking
+ * for PIXL Lab Project Management System
  */
+
+// Session token expiration (in seconds) - 24 hours
+const SESSION_EXPIRATION = 86400;
 
 /**
- * Check if current user is authorized to use the app
+ * Hash a password using SHA-256
+ * @param {string} password - Plain text password
+ * @returns {string} Hashed password (hex string)
+ */
+function hashPassword(password) {
+  const rawHash = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    password,
+    Utilities.Charset.UTF_8
+  );
+
+  // Convert byte array to hex string
+  return rawHash.map(function(byte) {
+    const v = (byte < 0) ? 256 + byte : byte;
+    return ("0" + v.toString(16)).slice(-2);
+  }).join('');
+}
+
+/**
+ * Generate a random session token
+ * @returns {string}
+ */
+function generateSessionToken() {
+  return 'session_' + generateUUID();
+}
+
+/**
+ * Authenticate user with username and password
+ * @param {string} username
+ * @param {string} password
+ * @returns {Object} {success: boolean, token: string, user: Object, message: string}
+ */
+function authenticateUser(username, password) {
+  try {
+    // Get user by username
+    const user = UserService.getUserByUsername(username);
+
+    if (!user) {
+      return {
+        success: false,
+        token: null,
+        user: null,
+        message: 'Invalid username or password'
+      };
+    }
+
+    // Check if account is active
+    if (!user.Active) {
+      return {
+        success: false,
+        token: null,
+        user: user,
+        message: 'Your account has been deactivated. Please contact the lab manager.'
+      };
+    }
+
+    // Verify password
+    const passwordHash = hashPassword(password);
+    if (passwordHash !== user.PasswordHash) {
+      return {
+        success: false,
+        token: null,
+        user: null,
+        message: 'Invalid username or password'
+      };
+    }
+
+    // Create session
+    const token = generateSessionToken();
+    const expiresAt = new Date(Date.now() + (SESSION_EXPIRATION * 1000)).getTime();
+
+    // Store session in PropertiesService
+    const userProperties = PropertiesService.getUserProperties();
+    userProperties.setProperty(token, JSON.stringify({
+      userID: user.UserID,
+      username: user.Username,
+      email: user.Email,
+      name: user.Name,
+      role: user.Role,
+      expiresAt: expiresAt
+    }));
+
+    // Update last login
+    UserService.updateLastLogin(user.UserID);
+
+    return {
+      success: true,
+      token: token,
+      user: user,
+      message: 'Login successful'
+    };
+
+  } catch (error) {
+    Logger.log('Authentication error: ' + error.message);
+    return {
+      success: false,
+      token: null,
+      user: null,
+      message: 'An error occurred during authentication'
+    };
+  }
+}
+
+/**
+ * Validate session token and get user
+ * @param {string} token
+ * @returns {Object} {valid: boolean, user: Object}
+ */
+function validateSession(token) {
+  if (!token) {
+    return { valid: false, user: null };
+  }
+
+  try {
+    const userProperties = PropertiesService.getUserProperties();
+    const sessionData = userProperties.getProperty(token);
+
+    if (!sessionData) {
+      return { valid: false, user: null };
+    }
+
+    const session = JSON.parse(sessionData);
+
+    // Check if session expired
+    if (session.expiresAt < Date.now()) {
+      // Remove expired session
+      userProperties.deleteProperty(token);
+      return { valid: false, user: null };
+    }
+
+    // Get fresh user data from sheet
+    const user = UserService.getUserByID(session.userID);
+
+    if (!user || !user.Active) {
+      // User deleted or deactivated - invalidate session
+      userProperties.deleteProperty(token);
+      return { valid: false, user: null };
+    }
+
+    return { valid: true, user: user };
+
+  } catch (error) {
+    Logger.log('Session validation error: ' + error.message);
+    return { valid: false, user: null };
+  }
+}
+
+/**
+ * Destroy session (logout)
+ * @param {string} token
+ * @returns {boolean}
+ */
+function destroySession(token) {
+  if (!token) return false;
+
+  try {
+    const userProperties = PropertiesService.getUserProperties();
+    userProperties.deleteProperty(token);
+    return true;
+  } catch (error) {
+    Logger.log('Session destruction error: ' + error.message);
+    return false;
+  }
+}
+
+/**
+ * Check if current request is authorized (for use in doGet/doPost)
+ * @param {Object} e - Event object with parameter.token
  * @returns {Object} {authorized: boolean, user: Object, message: string}
  */
-function checkAuth() {
-  const email = Session.getActiveUser().getEmail();
-
-  if (!email) {
+function checkAuth(token) {
+  if (!token) {
     return {
       authorized: false,
       user: null,
-      message: 'No user email found. Please sign in with a Google account.'
+      message: 'No session token provided. Please log in.'
     };
   }
 
-  // Check if user exists and is active
-  const user = UserService.getUserByEmail(email);
+  const validation = validateSession(token);
 
-  if (!user) {
+  if (!validation.valid) {
     return {
       authorized: false,
       user: null,
-      message: 'You are not authorized to access this application. Please contact the lab manager.'
+      message: 'Invalid or expired session. Please log in again.'
     };
   }
-
-  if (!user.Active) {
-    return {
-      authorized: false,
-      user: user,
-      message: 'Your account has been deactivated. Please contact the lab manager.'
-    };
-  }
-
-  // Update last login
-  UserService.updateLastLogin(user.UserID);
 
   return {
     authorized: true,
-    user: user,
+    user: validation.user,
     message: 'Authorized'
   };
 }
 
 /**
+ * Get current user from session token
+ * @param {string} token
+ * @returns {Object|null}
+ */
+function getCurrentUser(token) {
+  const validation = validateSession(token);
+  return validation.valid ? validation.user : null;
+}
+
+/**
  * Get user role
- * @param {string} email
+ * @param {string} userID
  * @returns {string|null}
  */
-function getUserRole(email) {
-  const user = UserService.getUserByEmail(email);
+function getUserRole(userID) {
+  const user = UserService.getUserByID(userID);
   return user ? user.Role : null;
 }
 
 /**
  * Check if user has specific role
- * @param {string} email
+ * @param {string} userID
  * @param {string|Array} roles - Single role or array of roles
  * @returns {boolean}
  */
-function hasRole(email, roles) {
-  const userRole = getUserRole(email);
+function hasRole(userID, roles) {
+  const userRole = getUserRole(userID);
   if (!userRole) return false;
 
   if (Array.isArray(roles)) {
@@ -76,27 +243,27 @@ function hasRole(email, roles) {
 
 /**
  * Check if user is admin (PI or Lab Manager)
- * @param {string} email
+ * @param {string} userID
  * @returns {boolean}
  */
-function isAdmin(email) {
-  return hasRole(email, [ROLES.PI, ROLES.LAB_MANAGER]);
+function isAdmin(userID) {
+  return hasRole(userID, [ROLES.PI, ROLES.LAB_MANAGER]);
 }
 
 /**
  * Check if user can access a project
- * @param {string} email
+ * @param {string} userID
  * @param {string} projectID
  * @returns {boolean}
  */
-function canAccessProject(email, projectID) {
+function canAccessProject(userID, projectID) {
   // Admins can access all projects
-  if (isAdmin(email)) {
+  if (isAdmin(userID)) {
     return true;
   }
 
   // Check if user is a project member
-  const user = UserService.getUserByEmail(email);
+  const user = UserService.getUserByID(userID);
   if (!user) return false;
 
   const membership = ProjectService.getProjectMembership(projectID, user.UserID);
@@ -105,17 +272,17 @@ function canAccessProject(email, projectID) {
 
 /**
  * Check if user can edit a project
- * @param {string} email
+ * @param {string} userID
  * @param {string} projectID
  * @returns {boolean}
  */
-function canEditProject(email, projectID) {
+function canEditProject(userID, projectID) {
   // Admins can edit all projects
-  if (isAdmin(email)) {
+  if (isAdmin(userID)) {
     return true;
   }
 
-  const user = UserService.getUserByEmail(email);
+  const user = UserService.getUserByID(userID);
   if (!user) return false;
 
   // Check if user is project lead
@@ -131,21 +298,21 @@ function canEditProject(email, projectID) {
 
 /**
  * Check if user can edit a task
- * @param {string} email
+ * @param {string} userID
  * @param {string} taskID
  * @returns {boolean}
  */
-function canEditTask(email, taskID) {
+function canEditTask(userID, taskID) {
   const task = TaskService.getTaskByID(taskID);
   if (!task) return false;
 
   // Check project edit permission
-  if (canEditProject(email, task.ProjectID)) {
+  if (canEditProject(userID, task.ProjectID)) {
     return true;
   }
 
   // Task assignee can edit their own task
-  const user = UserService.getUserByEmail(email);
+  const user = UserService.getUserByID(userID);
   if (user && task.AssignedTo === user.UserID) {
     return true;
   }
@@ -155,38 +322,38 @@ function canEditTask(email, taskID) {
 
 /**
  * Check if user can triage intakes
- * @param {string} email
+ * @param {string} userID
  * @returns {boolean}
  */
-function canTriageIntakes(email) {
-  return hasRole(email, [ROLES.PI, ROLES.LAB_MANAGER, ROLES.PROJECT_LEAD]);
+function canTriageIntakes(userID) {
+  return hasRole(userID, [ROLES.PI, ROLES.LAB_MANAGER, ROLES.PROJECT_LEAD]);
 }
 
 /**
  * Check if user can manage users
- * @param {string} email
+ * @param {string} userID
  * @returns {boolean}
  */
-function canManageUsers(email) {
-  return hasRole(email, [ROLES.PI, ROLES.LAB_MANAGER]);
+function canManageUsers(userID) {
+  return hasRole(userID, [ROLES.PI, ROLES.LAB_MANAGER]);
 }
 
 /**
  * Check if user can access sensitive data (participant info, etc.)
- * @param {string} email
+ * @param {string} userID
  * @param {string} sessionID
  * @returns {boolean}
  */
-function canAccessSensitiveData(email, sessionID = null) {
+function canAccessSensitiveData(userID, sessionID = null) {
   // Only PI and Lab Manager can access sensitive data
-  if (isAdmin(email)) {
+  if (isAdmin(userID)) {
     return true;
   }
 
   // Session facilitator can access their session data
   if (sessionID) {
     const session = SessionService.getSessionByID(sessionID);
-    const user = UserService.getUserByEmail(email);
+    const user = UserService.getUserByID(userID);
     if (session && user && session.FacilitatorUserID === user.UserID) {
       return true;
     }
@@ -197,13 +364,12 @@ function canAccessSensitiveData(email, sessionID = null) {
 
 /**
  * Require specific role (throws error if not authorized)
+ * @param {string} userID
  * @param {string|Array} roles
  * @throws {Error}
  */
-function requireRole(roles) {
-  const email = Session.getActiveUser().getEmail();
-
-  if (!hasRole(email, roles)) {
+function requireRole(userID, roles) {
+  if (!hasRole(userID, roles)) {
     const roleList = Array.isArray(roles) ? roles.join(', ') : roles;
     throw new Error(`Unauthorized. Required role: ${roleList}`);
   }
@@ -211,42 +377,40 @@ function requireRole(roles) {
 
 /**
  * Require project access (throws error if not authorized)
+ * @param {string} userID
  * @param {string} projectID
  * @throws {Error}
  */
-function requireProjectAccess(projectID) {
-  const email = Session.getActiveUser().getEmail();
-
-  if (!canAccessProject(email, projectID)) {
+function requireProjectAccess(userID, projectID) {
+  if (!canAccessProject(userID, projectID)) {
     throw new Error('You do not have access to this project');
   }
 }
 
 /**
  * Require project edit permission (throws error if not authorized)
+ * @param {string} userID
  * @param {string} projectID
  * @throws {Error}
  */
-function requireProjectEdit(projectID) {
-  const email = Session.getActiveUser().getEmail();
-
-  if (!canEditProject(email, projectID)) {
+function requireProjectEdit(userID, projectID) {
+  if (!canEditProject(userID, projectID)) {
     throw new Error('You do not have permission to edit this project');
   }
 }
 
 /**
  * Get user's accessible projects
- * @param {string} email
+ * @param {string} userID
  * @returns {Array} Array of ProjectIDs
  */
-function getAccessibleProjects(email) {
+function getAccessibleProjects(userID) {
   // Admins can see all projects
-  if (isAdmin(email)) {
+  if (isAdmin(userID)) {
     return ProjectService.getAllProjects().map(p => p.ProjectID);
   }
 
-  const user = UserService.getUserByEmail(email);
+  const user = UserService.getUserByID(userID);
   if (!user) return [];
 
   // Get projects where user is a member
@@ -254,9 +418,9 @@ function getAccessibleProjects(email) {
   const projectIDs = [];
 
   for (let i = 1; i < data.length; i++) {
-    const [membershipID, projectID, userID, role, canEdit, addedBy, addedAt, removedAt] = data[i];
+    const [membershipID, projectID, userIDCol, role, canEdit, addedBy, addedAt, removedAt] = data[i];
 
-    if (userID === user.UserID && !removedAt) {
+    if (userIDCol === user.UserID && !removedAt) {
       projectIDs.push(projectID);
     }
   }
@@ -267,25 +431,25 @@ function getAccessibleProjects(email) {
 /**
  * Filter projects by user access
  * @param {Array} projects - Array of project objects
- * @param {string} email
+ * @param {string} userID
  * @returns {Array} Filtered projects
  */
-function filterProjectsByAccess(projects, email) {
-  if (isAdmin(email)) {
+function filterProjectsByAccess(projects, userID) {
+  if (isAdmin(userID)) {
     return projects;
   }
 
-  const accessibleIDs = getAccessibleProjects(email);
+  const accessibleIDs = getAccessibleProjects(userID);
   return projects.filter(p => accessibleIDs.includes(p.ProjectID));
 }
 
 /**
  * Get permission summary for user
- * @param {string} email
+ * @param {string} userID
  * @returns {Object}
  */
-function getPermissions(email) {
-  const user = UserService.getUserByEmail(email);
+function getPermissions(userID) {
+  const user = UserService.getUserByID(userID);
 
   if (!user) {
     return {
@@ -298,10 +462,10 @@ function getPermissions(email) {
   }
 
   return {
-    isAdmin: isAdmin(email),
-    canCreateProjects: hasRole(email, [ROLES.PI, ROLES.LAB_MANAGER, ROLES.PROJECT_LEAD]),
-    canManageUsers: canManageUsers(email),
-    canTriageIntakes: canTriageIntakes(email),
+    isAdmin: isAdmin(userID),
+    canCreateProjects: hasRole(userID, [ROLES.PI, ROLES.LAB_MANAGER, ROLES.PROJECT_LEAD]),
+    canManageUsers: canManageUsers(userID),
+    canTriageIntakes: canTriageIntakes(userID),
     role: user.Role,
     userID: user.UserID,
     email: user.Email,

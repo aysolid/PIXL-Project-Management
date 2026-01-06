@@ -1,43 +1,33 @@
 /**
  * Code.gs
  * Main entry point and API routing for PIXL Lab Project Management System
+ * with custom username/password authentication
  */
 
 /**
  * Web app entry point - serve HTML
+ * Shows login page or main app based on authentication
  * @param {Object} e - Event object
  * @returns {HtmlOutput}
  */
 function doGet(e) {
-  // Check authorization
-  const auth = checkAuth();
+  const token = e.parameter.token || '';
+
+  // Check if user is authenticated
+  const auth = checkAuth(token);
 
   if (!auth.authorized) {
-    const template = HtmlService.createTemplate(`
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <title>Unauthorized</title>
-          <style>
-            body { font-family: Arial, sans-serif; padding: 40px; text-align: center; }
-            .error { color: #d32f2f; font-size: 18px; margin: 20px 0; }
-            .message { color: #666; }
-          </style>
-        </head>
-        <body>
-          <h1>Access Denied</h1>
-          <div class="error">⚠️ <?= message ?></div>
-          <div class="message">Please contact your lab manager to request access.</div>
-        </body>
-      </html>
-    `);
-    template.message = auth.message;
-    return template.evaluate();
+    // Show login page
+    return HtmlService.createHtmlOutputFromFile('login')
+      .setTitle('PIXL Lab Project Manager - Login')
+      .setFaviconUrl('https://www.gstatic.com/images/branding/product/1x/apps_script_48dp.png')
+      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
   }
 
-  // Serve main application
+  // User is authenticated - serve main application
   const template = HtmlService.createTemplateFromFile('index');
   template.user = auth.user;
+  template.token = token;
 
   return template.evaluate()
     .setTitle('PIXL Lab Project Manager')
@@ -62,25 +52,47 @@ function include(filename) {
  */
 function apiRoute(action, params) {
   try {
-    // Check auth for every request
-    const auth = checkAuth();
-    if (!auth.authorized) {
-      throw new Error('Unauthorized');
+    // Authentication actions don't require auth
+    if (action === 'login') {
+      return authenticateUser(params.username, params.password);
     }
+
+    if (action === 'logout') {
+      return { success: destroySession(params.token) };
+    }
+
+    // All other actions require authentication
+    const token = params.token || '';
+    const auth = checkAuth(token);
+
+    if (!auth.authorized) {
+      throw new Error('Unauthorized - Please log in again');
+    }
+
+    const currentUser = auth.user;
 
     // Route to appropriate service
     switch (action) {
       // User operations
       case 'getUsers':
+        requireRole(currentUser.UserID, [ROLES.PI, ROLES.LAB_MANAGER]);
         return UserService.getAllUsers();
       case 'getUser':
         return UserService.getUserByID(params.userID);
       case 'createUser':
+        requireRole(currentUser.UserID, [ROLES.PI, ROLES.LAB_MANAGER]);
         return UserService.createUser(params);
       case 'updateUser':
+        requireRole(currentUser.UserID, [ROLES.PI, ROLES.LAB_MANAGER]);
         return UserService.updateUser(params.userID, params.updates);
       case 'searchUsers':
         return UserService.searchUsers(params.query);
+      case 'updatePassword':
+        // Users can update their own password, admins can update any password
+        if (currentUser.UserID !== params.userID) {
+          requireRole(currentUser.UserID, [ROLES.PI, ROLES.LAB_MANAGER]);
+        }
+        return UserService.updatePassword(params.userID, params.newPassword);
 
       // Project operations
       case 'getProjects':
@@ -88,6 +100,7 @@ function apiRoute(action, params) {
       case 'getProject':
         return ProjectService.getProjectByID(params.projectID);
       case 'createProject':
+        requireRole(currentUser.UserID, [ROLES.PI, ROLES.LAB_MANAGER, ROLES.PROJECT_LEAD]);
         return ProjectService.createProject(params);
       case 'updateProject':
         return ProjectService.updateProject(params.projectID, params.updates);
@@ -96,8 +109,10 @@ function apiRoute(action, params) {
       case 'getProjectMembers':
         return ProjectService.getProjectMembers(params.projectID);
       case 'addProjectMember':
+        requireProjectEdit(currentUser.UserID, params.projectID);
         return ProjectService.addProjectMember(params.projectID, params.userID, params.role, params.canEdit);
       case 'removeProjectMember':
+        requireProjectEdit(currentUser.UserID, params.projectID);
         return ProjectService.removeProjectMember(params.projectID, params.userID);
       case 'getProjectStats':
         return ProjectService.getProjectStats(params.projectID);
@@ -190,6 +205,7 @@ function apiRoute(action, params) {
       case 'submitIntake':
         return IntakeService.submitIntake(params);
       case 'triageIntake':
+        requireRole(currentUser.UserID, [ROLES.PI, ROLES.LAB_MANAGER, ROLES.PROJECT_LEAD]);
         return IntakeService.triageIntake(params.intakeID, params);
       case 'updateIntakeStatus':
         return IntakeService.updateIntakeStatus(params.intakeID, params.status);
@@ -212,10 +228,11 @@ function apiRoute(action, params) {
 
       // Dashboard operations
       case 'getMyWork':
-        return DashboardView.getMyWork();
+        return DashboardView.getMyWork(currentUser.UserID);
       case 'getThisWeekInLab':
         return DashboardView.getThisWeekInLab();
       case 'getProjectHealth':
+        requireRole(currentUser.UserID, [ROLES.PI, ROLES.LAB_MANAGER]);
         return DashboardView.getProjectHealth();
       case 'getOpsBoard':
         return DashboardView.getOpsBoard();
@@ -224,6 +241,7 @@ function apiRoute(action, params) {
 
       // Activity/audit operations
       case 'getAuditLog':
+        requireRole(currentUser.UserID, [ROLES.PI, ROLES.LAB_MANAGER]);
         return getAuditLog(params.entityType, params.entityID);
       case 'getProjectActivity':
         return formatActivityLog(getProjectActivity(params.projectID));
@@ -232,9 +250,9 @@ function apiRoute(action, params) {
 
       // Auth/permissions
       case 'getCurrentUser':
-        return getCurrentUser();
+        return currentUser;
       case 'getPermissions':
-        return getPermissions(auth.user.Email);
+        return getPermissions(currentUser.UserID);
 
       // Config
       case 'getConfig':
@@ -258,7 +276,7 @@ function apiRoute(action, params) {
     }
   } catch (error) {
     Logger.log(`API Error [${action}]: ${error.message}`);
-    throw error;
+    return { error: error.message };
   }
 }
 
@@ -267,6 +285,6 @@ function apiRoute(action, params) {
  * @returns {Object}
  */
 function getUserInfo() {
-  const auth = checkAuth();
-  return auth.user;
+  // Not used in new auth system - keeping for compatibility
+  return null;
 }

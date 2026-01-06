@@ -13,15 +13,17 @@ const UserService = {
     const users = [];
 
     for (let i = 1; i < data.length; i++) {
-      const [userID, email, name, role, active, avatarURL, notificationPrefs, createdAt, lastLoginAt] = data[i];
+      const [userID, email, username, name, role, active, passwordHash, avatarURL, notificationPrefs, createdAt, lastLoginAt] = data[i];
 
       if (active) {
         users.push({
           UserID: userID,
           Email: email,
+          Username: username,
           Name: name,
           Role: role,
           Active: active,
+          PasswordHash: passwordHash,
           AvatarURL: avatarURL,
           NotificationPrefs: parseJSON(notificationPrefs, { daily: true, weekly: true, mentions: true }),
           CreatedAt: createdAt,
@@ -42,15 +44,17 @@ const UserService = {
     const data = batchGetSheetData(SHEETS.USERS);
 
     for (let i = 1; i < data.length; i++) {
-      const [id, email, name, role, active, avatarURL, notificationPrefs, createdAt, lastLoginAt] = data[i];
+      const [id, email, username, name, role, active, passwordHash, avatarURL, notificationPrefs, createdAt, lastLoginAt] = data[i];
 
       if (id === userID) {
         return {
           UserID: id,
           Email: email,
+          Username: username,
           Name: name,
           Role: role,
           Active: active,
+          PasswordHash: passwordHash,
           AvatarURL: avatarURL,
           NotificationPrefs: parseJSON(notificationPrefs, {}),
           CreatedAt: createdAt,
@@ -71,15 +75,48 @@ const UserService = {
     const data = batchGetSheetData(SHEETS.USERS);
 
     for (let i = 1; i < data.length; i++) {
-      const [userID, userEmail, name, role, active, avatarURL, notificationPrefs, createdAt, lastLoginAt] = data[i];
+      const [userID, userEmail, username, name, role, active, passwordHash, avatarURL, notificationPrefs, createdAt, lastLoginAt] = data[i];
 
       if (userEmail.toLowerCase() === email.toLowerCase()) {
         return {
           UserID: userID,
           Email: userEmail,
+          Username: username,
           Name: name,
           Role: role,
           Active: active,
+          PasswordHash: passwordHash,
+          AvatarURL: avatarURL,
+          NotificationPrefs: parseJSON(notificationPrefs, {}),
+          CreatedAt: createdAt,
+          LastLoginAt: lastLoginAt
+        };
+      }
+    }
+
+    return null;
+  },
+
+  /**
+   * Get user by username
+   * @param {string} username
+   * @returns {Object|null}
+   */
+  getUserByUsername: function(username) {
+    const data = batchGetSheetData(SHEETS.USERS);
+
+    for (let i = 1; i < data.length; i++) {
+      const [userID, email, userName, name, role, active, passwordHash, avatarURL, notificationPrefs, createdAt, lastLoginAt] = data[i];
+
+      if (userName && userName.toLowerCase() === username.toLowerCase()) {
+        return {
+          UserID: userID,
+          Email: email,
+          Username: userName,
+          Name: name,
+          Role: role,
+          Active: active,
+          PasswordHash: passwordHash,
           AvatarURL: avatarURL,
           NotificationPrefs: parseJSON(notificationPrefs, {}),
           CreatedAt: createdAt,
@@ -93,30 +130,47 @@ const UserService = {
 
   /**
    * Create new user
-   * @param {Object} userData
+   * @param {Object} userData - Must include Username, Password, Email, Name, Role
    * @returns {Object} Created user
    */
   createUser: function(userData) {
-    requireRole([ROLES.PI, ROLES.LAB_MANAGER]);
+    // Only admins can create users
+    // Note: This check is handled at API level since we need session context
+
+    if (!userData.Username) {
+      throw new Error('Username is required');
+    }
+
+    if (!userData.Password) {
+      throw new Error('Password is required');
+    }
 
     if (!validateEmail(userData.Email)) {
       throw new Error('Invalid email address');
     }
 
-    // Check if user already exists
+    // Check if username already exists
+    if (this.getUserByUsername(userData.Username)) {
+      throw new Error('Username already exists');
+    }
+
+    // Check if email already exists
     if (this.getUserByEmail(userData.Email)) {
       throw new Error('User with this email already exists');
     }
 
     const userID = generateUUID();
     const now = new Date();
+    const passwordHash = hashPassword(userData.Password);
 
     const row = [
       userID,
       userData.Email,
+      userData.Username,
       userData.Name || userData.Email,
       userData.Role || ROLES.RA,
-      true,
+      true, // Active
+      passwordHash,
       userData.AvatarURL || '',
       JSON.stringify(userData.NotificationPrefs || { daily: true, weekly: true, mentions: true }),
       now,
@@ -124,9 +178,28 @@ const UserService = {
     ];
 
     appendRows(SHEETS.USERS, [row]);
-    logAction(AUDIT_ACTIONS.CREATE, ENTITY_TYPES.PROJECT, userID, '', '', userData.Email);
+    logAction(AUDIT_ACTIONS.CREATE, ENTITY_TYPES.USER, userID, '', '', userData.Username);
 
     return this.getUserByID(userID);
+  },
+
+  /**
+   * Update user password
+   * @param {string} userID
+   * @param {string} newPassword
+   * @returns {boolean}
+   */
+  updatePassword: function(userID, newPassword) {
+    const user = this.getUserByID(userID);
+    if (!user) {
+      throw new Error('User not found');
+    }
+
+    const passwordHash = hashPassword(newPassword);
+    updateRowByID(SHEETS.USERS, userID, { PasswordHash: passwordHash });
+    logAction(AUDIT_ACTIONS.UPDATE, ENTITY_TYPES.USER, userID, 'Password', '***', '***');
+
+    return true;
   },
 
   /**

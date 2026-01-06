@@ -66,7 +66,7 @@ function getConfigHeaders() {
 }
 
 function getUsersHeaders() {
-  return ['UserID', 'Email', 'Name', 'Role', 'Active', 'AvatarURL', 'NotificationPrefs', 'CreatedAt', 'LastLoginAt'];
+  return ['UserID', 'Email', 'Username', 'Name', 'Role', 'Active', 'PasswordHash', 'AvatarURL', 'NotificationPrefs', 'CreatedAt', 'LastLoginAt'];
 }
 
 function getProjectsHeaders() {
@@ -190,59 +190,107 @@ function setupDefaultConfig() {
 }
 
 /**
- * Setup default admin users (EDIT THIS with your admin emails)
+ * Setup default admin users with username and password
  */
 function setupDefaultUsers() {
   const ui = SpreadsheetApp.getUi();
-  const response = ui.prompt(
+
+  // Get email
+  const emailResponse = ui.prompt(
     'Add Admin User',
     'Enter admin email address:',
     ui.ButtonSet.OK_CANCEL
   );
 
-  if (response.getSelectedButton() === ui.Button.OK) {
-    const email = response.getResponseText().trim();
-
-    if (!validateEmail(email)) {
-      ui.alert('Invalid email address');
-      return;
-    }
-
-    const nameResponse = ui.prompt(
-      'Add Admin User',
-      'Enter admin name:',
-      ui.ButtonSet.OK_CANCEL
-    );
-
-    if (nameResponse.getSelectedButton() === ui.Button.OK) {
-      const name = nameResponse.getResponseText().trim();
-
-      const userData = [
-        generateUUID(),
-        email,
-        name,
-        ROLES.PI,
-        true,
-        '',
-        JSON.stringify({ daily: true, weekly: true, mentions: true }),
-        new Date(),
-        ''
-      ];
-
-      appendRows(SHEETS.USERS, [userData]);
-
-      // Update admin emails in config
-      const currentAdmins = getConfig(CONFIG_KEYS.ADMIN_EMAILS) || '';
-      const adminList = currentAdmins ? currentAdmins.split(',') : [];
-      if (!adminList.includes(email)) {
-        adminList.push(email);
-        setConfig(CONFIG_KEYS.ADMIN_EMAILS, adminList.join(','));
-      }
-
-      ui.alert(`Admin user added: ${name} (${email})`);
-      Logger.log(`Admin user added: ${email}`);
-    }
+  if (emailResponse.getSelectedButton() !== ui.Button.OK) {
+    return;
   }
+
+  const email = emailResponse.getResponseText().trim();
+
+  if (!validateEmail(email)) {
+    ui.alert('Invalid email address');
+    return;
+  }
+
+  // Get name
+  const nameResponse = ui.prompt(
+    'Add Admin User',
+    'Enter admin name:',
+    ui.ButtonSet.OK_CANCEL
+  );
+
+  if (nameResponse.getSelectedButton() !== ui.Button.OK) {
+    return;
+  }
+
+  const name = nameResponse.getResponseText().trim();
+
+  // Get username
+  const usernameResponse = ui.prompt(
+    'Add Admin User',
+    'Enter username (for login):',
+    ui.ButtonSet.OK_CANCEL
+  );
+
+  if (usernameResponse.getSelectedButton() !== ui.Button.OK) {
+    return;
+  }
+
+  const username = usernameResponse.getResponseText().trim();
+
+  if (!username) {
+    ui.alert('Username cannot be empty');
+    return;
+  }
+
+  // Get password
+  const passwordResponse = ui.prompt(
+    'Add Admin User',
+    'Enter password (will be hashed):',
+    ui.ButtonSet.OK_CANCEL
+  );
+
+  if (passwordResponse.getSelectedButton() !== ui.Button.OK) {
+    return;
+  }
+
+  const password = passwordResponse.getResponseText().trim();
+
+  if (!password || password.length < 6) {
+    ui.alert('Password must be at least 6 characters long');
+    return;
+  }
+
+  // Hash password
+  const passwordHash = hashPassword(password);
+
+  const userData = [
+    generateUUID(),
+    email,
+    username,
+    name,
+    ROLES.PI,
+    true,
+    passwordHash,
+    '',
+    JSON.stringify({ daily: true, weekly: true, mentions: true }),
+    new Date(),
+    ''
+  ];
+
+  appendRows(SHEETS.USERS, [userData]);
+
+  // Update admin emails in config
+  const currentAdmins = getConfig(CONFIG_KEYS.ADMIN_EMAILS) || '';
+  const adminList = currentAdmins ? currentAdmins.split(',') : [];
+  if (!adminList.includes(email)) {
+    adminList.push(email);
+    setConfig(CONFIG_KEYS.ADMIN_EMAILS, adminList.join(','));
+  }
+
+  ui.alert(`Admin user added successfully!\n\nName: ${name}\nUsername: ${username}\nEmail: ${email}\n\nYou can now log in with the username and password.`);
+  Logger.log(`Admin user added: ${username} (${email})`);
 }
 
 /**

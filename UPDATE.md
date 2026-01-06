@@ -1,356 +1,362 @@
-# PIXL Lab PM - Enhancement Update (v1.1)
+# PIXL Lab PM - Authentication Update (v2.0)
 
-## What's New
+## Major Changes
 
-This update addresses your feedback and significantly enhances the user experience.
+This update implements **custom username/password authentication** as requested, replacing the Google account authentication system.
 
 ---
 
-## 🎨 Major UI Improvements
+## 🔐 New Authentication System
 
-### 1. **Enhanced Visual Design**
-- **Modern color scheme** with blue gradient navbar
-- **Better typography** with improved fonts and spacing
-- **Professional stat cards** with icons and colored borders
-- **Smooth animations** and hover effects throughout
-- **Improved empty states** with helpful messages
-- **Better forms** with clear labels and help text
+### Overview
 
-### 2. **Admin Panel** ⚙️ (NEW!)
-Located at `#/admin` (only visible to PI and Lab Manager)
+The system now uses **username and password authentication** stored directly in Google Sheets, allowing anyone to access the app with their credentials - no Google account required!
 
-**Features:**
-- **User Management Table**
-  - View all users with name, email, role, status, last login
-  - Add new users with email, name, and role
-  - Activate/Deactivate users
-  - Edit user roles (coming soon)
+### Key Features
 
-- **User Statistics Dashboard**
-  - Total users count
-  - Active users count
-  - Admins count (PI + Lab Manager)
-  - Researchers count (RAs)
+- ✅ **Username/Password Login** - Users log in with credentials stored in the Users sheet
+- ✅ **Secure Password Storage** - Passwords are hashed using SHA-256 before storage
+- ✅ **Session Management** - 24-hour session tokens for seamless authentication
+- ✅ **Logout Functionality** - Users can securely log out at any time
+- ✅ **Professional Login Page** - Modern, responsive login interface
+- ✅ **Session Expiration** - Automatic redirect to login when session expires
 
-**How to use:**
+### How It Works
+
+1. **User Registration**: Admin creates user account with username, password, email, name, and role
+2. **Password Hashing**: Password is hashed with SHA-256 and stored in Users sheet
+3. **Login**: User enters username and password on login page
+4. **Authentication**: System verifies credentials and generates session token
+5. **Session Token**: Token is stored in PropertiesService and passed with all API requests
+6. **Logout**: Session token is destroyed, user is redirected to login page
+
+---
+
+## 📊 Updated Database Schema
+
+### Users Sheet
+
+New columns added to support custom authentication:
+
+| Column | Type | Description |
+|--------|------|-------------|
+| Username | String | Unique username for login (3+ characters) |
+| PasswordHash | String | SHA-256 hashed password |
+
+**Full Schema:**
+```
+UserID, Email, Username, Name, Role, Active, PasswordHash, AvatarURL, NotificationPrefs, CreatedAt, LastLoginAt
+```
+
+---
+
+## 🎨 UI Updates
+
+### Login Page (`login.html`)
+
+- Professional gradient design matching app branding
+- Username and password input fields
+- Loading state during authentication
+- Error message display
+- Responsive design for all devices
+
+### Main App Updates
+
+- **Logout Button** in navbar (top right)
+- Session token automatically included in all API calls
+- Auto-redirect to login on session expiration
+- Token-based authentication throughout
+
+### Admin Panel
+
+**Updated "Add User" Form:**
+- ✅ Username field (required, min 3 characters)
+- ✅ Password field (required, min 6 characters)
+- ✅ Email field (for contact purposes)
+- ✅ Name field
+- ✅ Role dropdown
+
+---
+
+## 🔧 Technical Implementation
+
+### Files Modified
+
+1. **Auth.gs** - Complete rewrite with custom authentication
+   - `authenticateUser(username, password)` - Login function
+   - `validateSession(token)` - Session validation
+   - `destroySession(token)` - Logout function
+   - `hashPassword(password)` - SHA-256 password hashing
+   - `generateSessionToken()` - Token generation
+
+2. **Code.gs** - Updated for token-based routing
+   - `doGet()` now checks for token parameter and shows login page if not authenticated
+   - `apiRoute()` updated to handle `login` and `logout` actions
+   - All API calls now require token in params
+
+3. **UserService.gs** - Username/password support
+   - `getUserByUsername(username)` - Fetch user by username
+   - `createUser(userData)` - Now requires Username and Password
+   - `updatePassword(userID, newPassword)` - Change password function
+
+4. **Setup.gs** - Updated schema
+   - `getUsersHeaders()` includes Username and PasswordHash columns
+   - `setupDefaultUsers()` prompts for username and password
+
+5. **login.html** (NEW) - Login page
+   - Professional login form
+   - Client-side validation
+   - API integration
+   - Error handling
+
+6. **index.html** - Token integration
+   - Token stored in app object
+   - Token included in all API calls
+   - Logout button and function
+   - Session expiration handling
+   - Updated Add User modal with username/password
+
+---
+
+## 📖 How to Use (For Admins)
+
+### Initial Setup
+
+1. **Run `setupSheets()`** to create all sheets with new schema
+2. **Run `setupDefaultUsers()`** to create first admin user
+   - Enter email
+   - Enter name
+   - **NEW: Enter username** (for login)
+   - **NEW: Enter password** (will be hashed)
+3. **Deploy Web App** following DEPLOYMENT.md
+4. **Share Web App URL** with team
+
+### Adding New Users
+
+**Via Admin Panel (Recommended):**
 1. Log in as PI or Lab Manager
-2. Click "Admin" in navigation
-3. Click "+ Add User" to add team members
-4. Fill in email, name, and role
+2. Navigate to Admin panel
+3. Click "+ Add User"
+4. Fill in:
+   - Username (e.g., "jdoe")
+   - Password (min 6 characters)
+   - Email (user@domain.com)
+   - Full Name
+   - Role
 5. Click "Add User"
-6. User can now access the system!
+6. Share username and password with the new user
 
-### 3. **Enhanced Dashboard**
-- **Personalized welcome** message with user name
-- **Interactive stat cards** (click to navigate)
-- **Quick Actions widget** for common tasks
-  - New Project
-  - Quick Task
-  - New Request
-  - Admin Panel (if admin)
-- **Better task organization**
-  - Overdue tasks with red alert
-  - Due today section
-  - In progress section
-  - Clear visual hierarchy
+**Via Apps Script (Alternative):**
+1. Run `setupDefaultUsers()` function
+2. Follow prompts to enter user details
 
-### 4. **User Profile Display**
-- **Navbar shows** user name and role
-- **Avatar** with user initials
-- **Color-coded roles**
-  - PI: Red badge
-  - Lab Manager: Orange badge
-  - Project Lead: Blue badge
-  - RA: Gray badge
+### User Login Flow
 
-### 5. **Improved Project Cards**
-- **Better hover effects** (lift animation)
-- **Risk indicators** prominently displayed
-- **Tags** visible at a glance
-- **Last update date** shown
-- **Better spacing** and readability
-
-### 6. **Enhanced Forms**
-- **Required field indicators** (red asterisk)
-- **Help text** for clarity
-- **Better validation** and error messages
-- **Smooth modal animations**
+1. User visits Web App URL
+2. Sees professional login page
+3. Enters username and password
+4. System authenticates and creates session
+5. User is redirected to dashboard with session token
+6. Session lasts 24 hours
+7. User clicks "Logout" button to end session
 
 ---
 
-## 🔧 Bug Fixes
+## 🔒 Security Features
 
-### ✅ Fixed: Project Not Showing on Dashboard
+### Password Security
+- **SHA-256 Hashing**: Passwords are never stored in plain text
+- **Minimum Length**: 6 characters required
+- **Validation**: Client and server-side validation
 
-**The Issue:**
-When you created a project, it wasn't appearing on your dashboard because the project membership wasn't being properly established.
+### Session Security
+- **24-Hour Expiration**: Sessions automatically expire after 24 hours
+- **Token-Based**: Random UUID-based session tokens
+- **Server-Side Storage**: Tokens stored in PropertiesService (not client-side)
+- **Automatic Cleanup**: Expired sessions are deleted on validation
 
-**The Fix:**
-The `ProjectService.createProject()` function now correctly:
-1. Creates the project
-2. **Automatically adds the creator as a project member** with "Lead" role
-3. Adds the specified project lead if different from creator
-4. Returns the complete project with membership
-
-**How to verify:**
-1. Create a new project
-2. Go to Dashboard
-3. You should see the project in "My Projects" stat
-4. Navigate to Projects page - your project should appear
+### Authorization
+- **Role-Based Access Control**: Maintained from v1.0
+- **Project-Level Permissions**: Users only see assigned projects
+- **Admin Functions**: Protected by role checks
 
 ---
 
-## 🔐 About Authentication
+## 🚨 Important Changes
 
-### Google Account Authentication (Explained)
+### Breaking Changes from v1.x
 
-**You asked about username/password login:**
+1. **No More Google Account Dependency**
+   - Users no longer need Google accounts
+   - Email in Users sheet is now just for contact (not authentication)
 
-Google Apps Script Web Apps use **Google account authentication by default**. This is actually **better** for a research lab because:
+2. **Login Required**
+   - All users must log in with username/password
+   - No automatic Google authentication
 
-✅ **Pros:**
-- Everyone already has institutional Google accounts
-- Single Sign-On (SSO) with university systems
-- No passwords to manage or reset
-- More secure (Google handles 2FA, security)
-- Integrated with Google Workspace
-- No password storage needed
-- Automatic authentication
+3. **Session Management**
+   - Sessions expire after 24 hours
+   - Users must re-login after expiration
 
-❌ **Why custom username/password is problematic:**
-- Requires external database for password storage
-- Need to implement password hashing, reset flows
-- Security liability (password breaches)
-- Users need to remember another password
-- No 2FA unless you build it
-- Violates Apps Script platform design
+### Migration from v1.x
 
-**How it works:**
-1. User visits the Web App URL
-2. Google authenticates them (they're already logged in)
-3. App checks if their email is in the Users sheet
-4. If yes + Active=TRUE → they get access
-5. Their role determines what they can see/do
+If you have an existing v1.x deployment:
 
-**Current flow:**
-```
-User → Google Auth (automatic) → Check Users sheet → Role-based access
+1. **Backup your spreadsheet** (File > Download > Microsoft Excel)
+2. **Update all Apps Script files** with new versions
+3. **Add Username and PasswordHash columns** to Users sheet manually, OR
+4. **Delete and recreate Users sheet** using `setupSheets()`, OR
+5. **Run this migration script** in Apps Script:
+
+```javascript
+function migrateUsersToV2() {
+  const sheet = getSheet(SHEETS.USERS);
+  const data = sheet.getDataRange().getValues();
+
+  // Add new columns if they don't exist
+  const headers = data[0];
+  if (!headers.includes('Username')) {
+    sheet.insertColumnBefore(3); // Insert before Name
+    sheet.getRange(1, 3).setValue('Username');
+  }
+  if (!headers.includes('PasswordHash')) {
+    sheet.insertColumnBefore(7); // Insert before AvatarURL
+    sheet.getRange(1, 7).setValue('PasswordHash');
+  }
+
+  Logger.log('Migration complete. Please set usernames and passwords for existing users.');
+}
 ```
 
-**If you really need custom auth:**
-You'd need to:
-1. Add a "PIN code" layer on top (secondary auth)
-2. Use external service like Firebase Auth (against project requirements)
-3. Build completely custom system (complex, security risk)
-
-**Recommendation:** Stick with Google auth - it's more secure and easier for users.
+6. **Set username and password for each existing user**:
+   - Manually in the Users sheet, OR
+   - Use Admin Panel to update users
 
 ---
 
-## 📋 What Admin Can Now Do
+## 📋 Deployment Checklist
 
-### User Management
-- ✅ View all users with details
-- ✅ Add new users (email, name, role)
-- ✅ Activate/Deactivate users
-- ✅ See last login times
-- ✅ Filter by role
-
-### Role Assignment
-When adding a user, select from:
-- **PI** - Full system access
-- **Lab Manager** - Full access + ops management
-- **Project Lead** - Can create projects, manage assigned projects
-- **RA/Student** - Can work on assigned tasks
-- **Guest/Partner** - Read-only access
-
-### Project Management
-Admin (PI/Lab Manager) can:
-- See all projects (not just their own)
-- Access any project
-- Add/remove team members from projects
-- View project health dashboard
-- Triage intake requests
+- ✅ Update all `.gs` files in Apps Script
+- ✅ Add `login.html` file
+- ✅ Update `index.html` file
+- ✅ Run `setupSheets()` (for new installations)
+- ✅ Run `setupDefaultUsers()` to create admin user
+- ✅ Deploy new version of Web App
+- ✅ Test login with admin credentials
+- ✅ Add team members via Admin Panel
+- ✅ Share login credentials securely with users
 
 ---
 
-## 🚀 What's Coming Next (Phase 2)
+## 🐛 Troubleshooting
 
-Based on your feedback, here's what we can add:
+### "Invalid username or password"
+- Check username is correct (case-sensitive)
+- Verify user exists in Users sheet
+- Check user is Active (Active column = TRUE)
 
-### Short Term (Can implement now)
-1. **Project Detail Page** - Full project view with tabs
-2. **Task Detail Modal** - Edit tasks, add comments
-3. **Project Team Management** - Add/remove members from project page
-4. **Edit User Modal** - Change role, name, etc.
-5. **Better Task Creation** - Add tasks from project page
-6. **Search & Filters** - Search projects, filter tasks
+### "Session expired" message
+- Session lasted 24 hours and expired
+- User needs to log in again
+- This is normal behavior
+
+### Can't access app after update
+- Clear browser cache
+- Make sure you deployed new version (not using cached old version)
+- Check that username and password columns exist in Users sheet
+
+### Login page doesn't show
+- Check that you deployed the Web App with "Execute as: Me"
+- Verify `login.html` file exists in Apps Script project
+- Check Apps Script execution logs for errors
+
+### Users can't log in after migration
+- Make sure Username and PasswordHash columns exist
+- Set usernames and passwords for each user
+- Verify passwords meet minimum length (6 characters)
+
+---
+
+## 🎓 Best Practices
+
+### For Admins
+1. **Use strong passwords** - Encourage users to create secure passwords
+2. **Change default passwords** - Users should change initial password
+3. **Secure credential sharing** - Share credentials securely (not via email)
+4. **Regular audits** - Review Users sheet for inactive accounts
+5. **Deactivate unused accounts** - Set Active=FALSE for departed users
+
+### For Users
+1. **Don't share credentials** - Each user should have their own account
+2. **Log out when done** - Click Logout button before closing browser
+3. **Remember username** - Bookmark your username somewhere safe
+4. **Report issues** - Contact admin if you can't log in
+
+---
+
+## 📚 API Changes
+
+### New API Actions
+
+- `login` - Authenticate user and get session token
+  ```javascript
+  apiRoute('login', { username: 'jdoe', password: 'secret123' })
+  // Returns: { success: true, token: 'session_xxx', user: {...} }
+  ```
+
+- `logout` - Destroy session token
+  ```javascript
+  apiRoute('logout', { token: 'session_xxx' })
+  // Returns: { success: true }
+  ```
+
+- `updatePassword` - Change user password
+  ```javascript
+  apiRoute('updatePassword', { token: 'session_xxx', userID: 'user-123', newPassword: 'newpass' })
+  ```
+
+### Updated API Behavior
+
+All existing API actions now **require `token` parameter**:
+
+```javascript
+apiRoute('getProjects', { token: 'session_xxx', filters: {} })
+apiRoute('createTask', { token: 'session_xxx', ...taskData })
+```
+
+---
+
+## 🔄 What's Next (Planned Features)
+
+### Short Term
+1. ✅ Custom authentication (DONE in v2.0)
+2. Password reset functionality
+3. "Remember me" option
+4. Password strength indicator
+5. Login attempt throttling
 
 ### Medium Term
-1. **Equipment Management** - Full checkout system
-2. **Study Sessions** - Session scheduling with auto-tasks
-3. **Wiki Pages** - Documentation and SOPs
-4. **Deliverables Tracker** - Grants, reports, posters
-5. **Calendar View** - Visual calendar with tasks/sessions
-6. **Kanban Board** - Drag-and-drop task management
-
-### Long Term
-1. **Mobile App Optimization** - Better mobile experience
-2. **Notification Preferences** - Per-user email settings
-3. **Project Templates** - One-click project creation
-4. **Reporting** - Export project reports
-5. **Time Tracking** - Optional time logging
+1. Two-factor authentication (optional)
+2. Password change on first login
+3. Session management dashboard for admins
+4. Login history and audit trail
+5. Password expiration policy
 
 ---
 
-## 📖 How to Deploy Updates
-
-### If You've Already Deployed:
-
-1. **Update the HTML file:**
-   - Go to Apps Script editor
-   - Open `index.html`
-   - Replace entire contents with the new enhanced version
-   - Save (Ctrl+S)
-
-2. **Deploy new version:**
-   - Click **Deploy** > **Manage deployments**
-   - Click **✏️ Edit** on your active deployment
-   - Change **Version** to "New version"
-   - Description: "Enhanced UI + Admin Panel"
-   - Click **Deploy**
-   - The URL stays the same!
-
-3. **Refresh the app:**
-   - Open your Web App URL
-   - Hard refresh: Ctrl+Shift+R (Windows) or Cmd+Shift+R (Mac)
-   - You should see the new design!
-
-### First Time Setup:
-
-Follow the original DEPLOYMENT.md guide.
-
----
-
-## 🎓 Training Your Team
-
-### For Regular Users (RAs, Project Leads):
-1. **Log in** - Just visit the Web App URL
-2. **Dashboard shows your work** - Tasks, projects, deadlines
-3. **Create projects** - Click "+ New Project" (if you have permission)
-4. **Submit requests** - Use Intake forms for help
-5. **Check notifications** - Daily digest emails
-
-### For Admins (PI, Lab Manager):
-1. **Add users** - Admin Panel > "+ Add User"
-2. **Manage projects** - See all projects, add members
-3. **Triage requests** - Review and assign intake forms
-4. **Monitor health** - Check Project Health dashboard
-5. **View activity** - Audit log shows all changes
-
----
-
-## 🔍 Troubleshooting New Features
-
-### "I don't see the Admin link"
-- **Reason:** You're not a PI or Lab Manager
-- **Fix:** Have an admin change your role in the Users sheet
-
-### "Project still not showing"
-- **Check:** Are you listed in ProjectMembers sheet for that project?
-- **Fix:** Have admin add you to the project team
-
-### "Add User button doesn't work"
-- **Check:** Are you actually a PI or Lab Manager?
-- **Check:** Is the email valid?
-- **Check:** Does the user already exist?
-
-### "UI looks old/not updated"
-- **Fix:** Hard refresh (Ctrl+Shift+R or Cmd+Shift+R)
-- **Fix:** Clear browser cache
-- **Fix:** Make sure you deployed new version
-
----
-
-## 📸 What You Should See Now
-
-### Dashboard:
-- Welcome message with your name
-- 4 colorful stat cards (Total Tasks, Overdue, Due Today, My Projects)
-- Quick Actions widget (if you can create projects)
-- Overdue tasks alert (if any)
-- Due today list
-- In progress list
-
-### Projects Page:
-- Enhanced project cards with hover lift effect
-- Risk badges in red
-- Status and priority badges
-- Tags visible
-- Last update date
-
-### Admin Panel (PI/Lab Manager only):
-- 4 stat cards (Total Users, Active, Admins, Researchers)
-- User management table
-- Add User button
-- Activate/Deactivate buttons
-
-### Navigation:
-- Blue gradient navbar
-- User name and role displayed
-- Avatar with your initials
-- Admin link (if applicable)
-
----
-
-## 🎉 What This Means for PIXL Lab
-
-### Before (v1.0):
-- Basic functionality
-- Plain design
-- Manual user management (edit spreadsheet)
-- No admin interface
-- Projects might not show up
-
-### After (v1.1):
-- Professional, modern design
-- Full admin panel for user management
-- Clear role indicators
-- Better visual hierarchy
-- Projects properly tracked
-- Enhanced user experience
-
-### Next Steps for Your Lab:
-1. ✅ Deploy the update
-2. ✅ Add all team members via Admin Panel
-3. ✅ Create your first few projects
-4. ✅ Test core workflows
-5. ✅ Gather feedback from team
-6. ✅ Request additional features as needed
-
----
-
-## 💡 Pro Tips
-
-1. **Use Tags** - Tag projects for easy filtering (VR, Usability, Q1)
-2. **Set Priorities** - Help team focus on what matters
-3. **Check Dashboard Daily** - Stay on top of overdue tasks
-4. **Use Intake Forms** - Standardize requests
-5. **Leverage Roles** - Give appropriate access levels
-
----
-
-## 🤝 Need Help?
+## 📞 Support
 
 If you encounter issues:
-1. Check DEPLOYMENT.md for deployment steps
-2. Check ADMIN_GUIDE.md for admin tasks
-3. Review troubleshooting section above
-4. Check Apps Script execution logs
-5. Verify spreadsheet data
+1. Check DEPLOYMENT.md for setup instructions
+2. Check ADMIN_GUIDE.md for user management
+3. Review Apps Script execution logs
+4. Verify Users sheet schema matches v2.0
+5. Contact lab IT support
 
 ---
 
-**Version:** 1.1
+**Version:** 2.0
 **Updated:** January 6, 2026
 **Status:** Ready for deployment ✅
+
+**Key Change:** Custom username/password authentication replaces Google account authentication
